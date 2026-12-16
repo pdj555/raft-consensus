@@ -1,0 +1,16 @@
+<configuration>
+    <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{0} %msg%n</pattern>
+        </encoder>
+    </appender>
+    <appender name="sim" class="io.distributed.consensus.raft.core.SimLogAppender"/>
+
+    <logger name="io.distributed.consensus.raft.core" level="ERROR" additivity="false">
+        <appender-ref ref="sim"/>
+    </logger>
+
+    <root level="WARN">
+        <appender-ref ref="console"/>
+    </root>
+</configuration>
