@@ -14,6 +14,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.random.RandomGenerator;
 import java.util.random.RandomGeneratorFactory;
 import org.slf4j.Logger;
@@ -42,6 +43,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
     private final StateMachine stateMachine;
     private final RaftTransport transport;
     private final ScheduledExecutorService scheduler;
+    private final LongSupplier clock;
     private final RandomGenerator random;
     private final AtomicInteger roleGauge;
     private final AtomicLong termGauge;
@@ -77,11 +79,31 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
      */
     public DefaultRaftNode(final RaftConfig config, final StateMachine stateMachine, final RaftTransport transport,
                            final ScheduledExecutorService scheduler, final MeterRegistry meterRegistry) {
+        this(config, stateMachine, transport, scheduler, System::nanoTime,
+                RandomGeneratorFactory.of("L64X128MixRandom").create(), meterRegistry);
+    }
+
+    /**
+     * Creates a node whose time and randomness are supplied by the caller. Given the same scheduler order, clock
+     * readings and seeded random source, the node makes the same decisions, which is what the simulator relies on.
+     *
+     * @param config        immutable configuration
+     * @param stateMachine  deterministic state machine applied on commit
+     * @param transport     transport used to deliver outbound messages
+     * @param scheduler     single-threaded scheduler backing the event loop
+     * @param clock         monotonic time in nanoseconds
+     * @param random        source for randomized election timeouts
+     * @param meterRegistry optional metrics registry, may be {@code null}
+     */
+    public DefaultRaftNode(final RaftConfig config, final StateMachine stateMachine, final RaftTransport transport,
+                           final ScheduledExecutorService scheduler, final LongSupplier clock,
+                           final RandomGenerator random, final MeterRegistry meterRegistry) {
         this.config = Objects.requireNonNull(config, "config");
         this.stateMachine = Objects.requireNonNull(stateMachine, "stateMachine");
         this.transport = Objects.requireNonNull(transport, "transport");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
-        this.random = RandomGeneratorFactory.of("L64X128MixRandom").create();
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.random = Objects.requireNonNull(random, "random");
         matchIndex.put(config.localNodeId(), 0L);
         nextIndex.put(config.localNodeId(), 1L);
         if (meterRegistry != null) {
@@ -184,6 +206,19 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
      */
     public long commitIndex() {
         return commitIndex;
+    }
+
+    /**
+     * Returns the current term.
+     *
+     * @return current term
+     */
+    public long currentTerm() {
+        return currentTerm;
+    }
+
+    RaftLog log() {
+        return log;
     }
 
     private void applyInternal(final byte[] command, final CompletableFuture<ClientResponse> future) {
@@ -476,7 +511,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
     }
 
     private long now() {
-        return System.nanoTime();
+        return clock.getAsLong();
     }
 
     private void updateRoleGauge() {
