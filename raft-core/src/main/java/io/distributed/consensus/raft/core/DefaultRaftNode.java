@@ -347,8 +347,10 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             return;
         }
         if (response.success()) {
-            matchIndex.put(response.source(), response.matchIndex());
-            nextIndex.put(response.source(), response.matchIndex() + 1);
+            // Replies can arrive out of order; an older success must not undo a newer one.
+            final long match = Math.max(matchIndex.getOrDefault(response.source(), 0L), response.matchIndex());
+            matchIndex.put(response.source(), match);
+            nextIndex.put(response.source(), Math.max(nextIndex.getOrDefault(response.source(), 0L), match + 1));
             advanceCommitIndex();
         } else {
             final long currentNext = nextIndex.getOrDefault(response.source(), log.lastIndex() + 1);

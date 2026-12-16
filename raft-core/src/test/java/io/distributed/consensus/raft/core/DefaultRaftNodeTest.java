@@ -85,4 +85,25 @@ final class DefaultRaftNodeTest {
 
         assertThat(h.node.commitIndex()).as("only n0 and n3 hold index 3").isZero();
     }
+
+    /**
+     * Suspected from code review, not found by the simulation because it costs only time: a reordered, older success
+     * moved a follower's matchIndex and nextIndex backwards, so the leader resent entries the follower held.
+     */
+    @Test
+    void staleSuccessDoesNotMoveProgressBackwards() {
+        final NodeHarness h = new NodeHarness(0, 3);
+        final long term = h.campaign();
+        h.receive(new RequestVoteResponse(id(1), id(0), term, true));
+        h.propose("a");
+        h.propose("b");
+        h.receive(new AppendEntriesResponse(id(1), id(0), term, true, 3));
+        h.receive(new AppendEntriesResponse(id(1), id(0), term, true, 1));
+        h.advance(100);
+
+        final AppendEntriesRequest heartbeat = h.sent(AppendEntriesRequest.class).stream()
+                .filter(m -> m.destination().equals(id(1))).reduce((a, b) -> b).orElseThrow();
+        assertThat(heartbeat.prevLogIndex()).isEqualTo(3);
+        assertThat(h.node.commitIndex()).isEqualTo(3);
+    }
 }
