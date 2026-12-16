@@ -47,7 +47,7 @@ export function StateMachine() {
         <SectionHeader
           label="Protocol"
           title="Raft state machine"
-          description="One leader per term. Safety from §5.4 — append-only, election safety, log matching."
+          description="One leader per term. A node votes once per term, and only for a candidate whose log is at least as up to date as its own."
         />
 
         <div className="grid gap-3 lg:grid-cols-2">
@@ -108,12 +108,6 @@ export function StateMachine() {
                   <span className="text-text-faint">{t.trigger}</span>
                 </div>
               ))}
-            </div>
-
-            <div className="panel-inset mt-5 p-4 font-mono text-[11px] leading-relaxed text-text-muted">
-              <span className="text-text-faint">$</span> mvn test -DskipITs=true
-              <br />
-              <span className="text-text-faint">RaftLogTest · DefaultRaftNodeClusterTest</span>
             </div>
           </div>
         </div>

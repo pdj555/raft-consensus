@@ -27,7 +27,7 @@ export function Footer() {
             ["Portfolio", brand.links.portfolio],
             ["GitHub", brand.links.github],
             ["LinkedIn", brand.links.linkedin],
-            ["Design", `${brand.links.repo}/blob/main/docs/design.md`],
+            ["Source", brand.links.repo],
           ].map(([label, href]) => (
             <a
               key={label}

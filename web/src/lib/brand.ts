@@ -6,7 +6,7 @@ export const brand = {
   },
   project: {
     name: "Raft Consensus",
-    tagline: "Modular distributed replication in Java 21",
+    tagline: "Raft in Java, checked by deterministic simulation",
   },
   links: {
     portfolio: "https://portfolio.pdj.dev",
