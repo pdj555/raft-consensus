@@ -25,6 +25,10 @@ final class NodeHarness {
     private long nanos;
 
     NodeHarness(final int self, final int size) {
+        this(self, size, new MemoryStorage());
+    }
+
+    NodeHarness(final int self, final int size, final RaftStorage storage) {
         final RaftConfig.Builder config = RaftConfig.builder().localNodeId(id(self));
         for (int i = 0; i < size; i++) {
             config.addClusterMember(id(i));
@@ -32,7 +36,7 @@ final class NodeHarness {
         node = new DefaultRaftNode(config.build(), command -> {
             applied.add(new String(command, StandardCharsets.UTF_8));
             return command;
-        }, sent::add, scheduler, () -> nanos, new SplittableRandom(self), null);
+        }, sent::add, scheduler, storage, () -> nanos, new SplittableRandom(self), null);
         node.start();
     }
 

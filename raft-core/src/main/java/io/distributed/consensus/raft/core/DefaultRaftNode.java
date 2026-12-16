@@ -45,6 +45,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
     private final StateMachine stateMachine;
     private final RaftTransport transport;
     private final ScheduledExecutorService scheduler;
+    private final RaftStorage storage;
     private final LongSupplier clock;
     private final RandomGenerator random;
     private final AtomicInteger roleGauge;
@@ -81,29 +82,37 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
      */
     public DefaultRaftNode(final RaftConfig config, final StateMachine stateMachine, final RaftTransport transport,
                            final ScheduledExecutorService scheduler, final MeterRegistry meterRegistry) {
-        this(config, stateMachine, transport, scheduler, System::nanoTime,
+        this(config, stateMachine, transport, scheduler, new MemoryStorage(), System::nanoTime,
                 RandomGeneratorFactory.of("L64X128MixRandom").create(), meterRegistry);
     }
 
     /**
-     * Creates a node whose time and randomness are supplied by the caller. Given the same scheduler order, clock
-     * readings and seeded random source, the node makes the same decisions, which is what the simulator relies on.
+     * Creates a node whose storage, time and randomness are supplied by the caller. The node resumes from whatever
+     * {@code storage} holds. Given the same scheduler order, clock readings and seeded random source, the node makes
+     * the same decisions, which is what the simulator relies on.
      *
      * @param config        immutable configuration
      * @param stateMachine  deterministic state machine applied on commit
      * @param transport     transport used to deliver outbound messages
      * @param scheduler     single-threaded scheduler backing the event loop
+     * @param storage       stable storage for term, vote and log
      * @param clock         monotonic time in nanoseconds
      * @param random        source for randomized election timeouts
      * @param meterRegistry optional metrics registry, may be {@code null}
      */
     public DefaultRaftNode(final RaftConfig config, final StateMachine stateMachine, final RaftTransport transport,
-                           final ScheduledExecutorService scheduler, final LongSupplier clock,
-                           final RandomGenerator random, final MeterRegistry meterRegistry) {
+                           final ScheduledExecutorService scheduler, final RaftStorage storage,
+                           final LongSupplier clock, final RandomGenerator random,
+                           final MeterRegistry meterRegistry) {
         this.config = Objects.requireNonNull(config, "config");
         this.stateMachine = Objects.requireNonNull(stateMachine, "stateMachine");
         this.transport = Objects.requireNonNull(transport, "transport");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.storage = Objects.requireNonNull(storage, "storage");
+        final RaftStorage.State saved = storage.load();
+        this.currentTerm = saved.term();
+        this.votedFor = saved.votedFor();
+        log.appendFrom(saved.log());
         this.clock = Objects.requireNonNull(clock, "clock");
         this.random = Objects.requireNonNull(random, "random");
         matchIndex.put(config.localNodeId(), 0L);
@@ -281,6 +290,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         boolean voteGranted = false;
         if (termValid && upToDate && (votedFor == null || votedFor.equals(request.source()))) {
             votedFor = request.source();
+            storage.saveTermAndVote(currentTerm, votedFor);
             resetElectionTimer();
             voteGranted = true;
             LOGGER.debug("Node {} granted vote to {} for term {}", config.localNodeId(), request.source(),
@@ -316,7 +326,10 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         boolean success = log.matches(request.prevLogIndex(), request.prevLogTerm());
         long matchIdx = Math.min(request.prevLogIndex(), log.lastIndex());
         if (success) {
-            log.appendFrom(request.entries());
+            final long changed = log.appendFrom(request.entries());
+            if (changed > 0) {
+                storage.saveLog(changed, log.entriesFrom(changed));
+            }
             matchIdx = log.lastIndex();
             if (request.leaderCommit() > commitIndex) {
                 commitIndex = Math.min(request.leaderCommit(), log.lastIndex());
@@ -412,6 +425,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         currentTerm++;
         updateTermGauge();
         votedFor = config.localNodeId();
+        storage.saveTermAndVote(currentTerm, votedFor);
         leaderId = null;
         votes.clear();
         votes.add(config.localNodeId());
@@ -466,6 +480,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         final long index = log.lastIndex() + 1;
         final LogEntry entry = new LogEntry(index, currentTerm, command);
         log.appendFrom(List.of(entry));
+        storage.saveLog(index, List.of(entry));
         return entry;
     }
 
@@ -499,6 +514,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             currentTerm = term;
             updateTermGauge();
             votedFor = null;
+            storage.saveTermAndVote(currentTerm, votedFor);
             becomeFollower(newLeader);
         } else if (role == Role.CANDIDATE && term == currentTerm && newLeader != null) {
             becomeFollower(newLeader);

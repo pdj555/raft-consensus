@@ -53,20 +53,29 @@ final class RaftLog {
         return entry != null && entry.term() == term;
     }
 
-    void appendFrom(final List<LogEntry> newEntries) {
+    /**
+     * Appends entries, first dropping any existing suffix that conflicts with them.
+     *
+     * @param newEntries consecutive entries
+     * @return index of the first entry written, or {@code -1} if the log already held them all
+     */
+    long appendFrom(final List<LogEntry> newEntries) {
+        long firstChanged = -1L;
         for (final LogEntry entry : newEntries) {
             ensureSequential(entry);
-            if (!hasEntry(entry.index())) {
-                entries.add(entry);
-                continue;
+            if (hasEntry(entry.index())) {
+                final LogEntry existing = entries.get((int) entry.index());
+                if (existing != null && existing.term() == entry.term()) {
+                    continue;
+                }
+                truncate(entry.index() - 1);
             }
-            final LogEntry existing = entries.get((int) entry.index());
-            if (existing != null && existing.term() == entry.term()) {
-                continue;
-            }
-            truncate(entry.index() - 1);
             entries.add(entry);
+            if (firstChanged < 0) {
+                firstChanged = entry.index();
+            }
         }
+        return firstChanged;
     }
 
     List<LogEntry> entriesFrom(final long startIndex) {

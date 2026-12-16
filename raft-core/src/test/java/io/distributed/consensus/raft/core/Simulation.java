@@ -11,7 +11,10 @@ import java.util.SplittableRandom;
 import java.util.function.Consumer;
 
 /**
- * A whole cluster in one thread on simulated time. The seed fixes everything: network delays, drops, duplicates,
+ * A whole cluster in one thread on simulated time. A crash discards the node and everything queued on its event loop;
+ * a restart builds a new node on the same {@link MemoryStorage}, which plays the part of its disk.
+ *
+ * <p>The seed fixes everything: network delays, drops, duplicates,
  * partitions, crashes, restarts, client traffic and every node's election timeouts. The same seed always replays the
  * same run, event for event.
  *
@@ -52,6 +55,7 @@ final class Simulation {
     private final Map<NodeId, Integer> index = new HashMap<>();
     private final DefaultRaftNode[] nodes;
     private final SimScheduler[] schedulers;
+    private final MemoryStorage[] disks;
     private final int[] side;
     private final Invariants invariants;
     private final Consumer<String> trace;
@@ -76,9 +80,11 @@ final class Simulation {
         this.ids = new NodeId[size];
         this.nodes = new DefaultRaftNode[size];
         this.schedulers = new SimScheduler[size];
+        this.disks = new MemoryStorage[size];
         this.side = new int[size];
         for (int i = 0; i < size; i++) {
             ids[i] = new NodeId("n" + i);
+            disks[i] = new MemoryStorage();
             index.put(ids[i], i);
         }
         this.drop = random.nextDouble() * 0.2;
@@ -259,7 +265,7 @@ final class Simulation {
         nodes[i] = new DefaultRaftNode(config.build(), command -> {
             invariants.applied(i, new String(command, StandardCharsets.UTF_8));
             return command;
-        }, this::send, schedulers[i], () -> now * 1_000_000L, new SplittableRandom(random.nextLong()), null);
+        }, this::send, schedulers[i], disks[i], () -> now * 1_000_000L, new SplittableRandom(random.nextLong()), null);
         invariants.started(i);
         nodes[i].start();
     }
