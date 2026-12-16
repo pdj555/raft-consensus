@@ -108,6 +108,15 @@ final class Invariants {
         return true;
     }
 
+    boolean acknowledgedEverywhere() {
+        for (final String command : acknowledged) {
+            if (!appliedEverywhere(command)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void checkAcknowledged() {
         for (final String command : acknowledged) {
             checks++;

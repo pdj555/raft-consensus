@@ -116,9 +116,6 @@ final class Simulation {
             if (!invariants.failed()) {
                 settle();
             }
-            if (!invariants.failed()) {
-                invariants.checkAcknowledged();
-            }
             return new Result(seed, size, invariants.violation(), invariants.failedAt(), events, invariants.checks());
         } finally {
             CURRENT.remove();
@@ -161,7 +158,10 @@ final class Simulation {
         now = Math.max(now, time);
     }
 
-    /** Faults stop, every node returns, and the cluster must elect a leader and apply a proposal everywhere. */
+    /**
+     * Faults stop and every node returns. Within the bound a leader must commit a fresh proposal and every node must
+     * apply every command a client was told had committed.
+     */
     private void settle() {
         faults = false;
         heal();
@@ -174,8 +174,8 @@ final class Simulation {
         final long deadline = now + LIVENESS_MILLIS;
         while (now < deadline && !invariants.failed()) {
             runUntil(now + 50);
-            if (probeAcked != null && invariants.appliedEverywhere(probeAcked)) {
-                log("probe %s applied on every node", probeAcked);
+            if (probeAcked != null && invariants.acknowledgedEverywhere()) {
+                log("every acknowledged command applied on every node");
                 return;
             }
             if (probeAcked == null) {
@@ -185,6 +185,7 @@ final class Simulation {
                 }
             }
         }
+        invariants.checkAcknowledged();
         if (!invariants.failed()) {
             final int leader = newestLeader();
             invariants.fail(leader < 0
