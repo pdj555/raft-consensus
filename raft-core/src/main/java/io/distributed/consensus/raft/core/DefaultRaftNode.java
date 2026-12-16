@@ -54,7 +54,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
     private final CompletableFuture<Void> shutdownFuture = new CompletableFuture<>();
 
     private final RaftLog log = new RaftLog();
-    private final Map<Long, CompletableFuture<ClientResponse>> clientResponses = new HashMap<>();
+    private final Map<Long, Proposal> clientResponses = new HashMap<>();
     private final Map<NodeId, Long> nextIndex = new HashMap<>();
     private final Map<NodeId, Long> matchIndex = new HashMap<>();
     private final Set<NodeId> votes = new HashSet<>();
@@ -242,7 +242,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             return;
         }
         final LogEntry entry = appendEntry(command);
-        clientResponses.put(entry.index(), future);
+        clientResponses.put(entry.index(), new Proposal(entry.term(), future));
         matchIndex.put(config.localNodeId(), log.lastIndex());
         nextIndex.put(config.localNodeId(), log.lastIndex() + 1);
         LOGGER.debug("Leader {} appended log entry index {} term {}", config.localNodeId(), entry.index(),
@@ -261,7 +261,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             tickerTask.cancel(false);
         }
         scheduler.shutdown();
-        clientResponses.values().forEach(future -> future.complete(ClientResponse.failure(leaderId)));
+        clientResponses.values().forEach(proposal -> proposal.future().complete(ClientResponse.failure(leaderId)));
         clientResponses.clear();
         shutdownFuture.complete(null);
     }
@@ -397,16 +397,19 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
                     output = stateMachine.apply(entry.command());
                 } catch (final Exception ex) {
                     LOGGER.error("State machine error applying entry {}", entry.index(), ex);
-                    final CompletableFuture<ClientResponse> future = clientResponses.remove(entry.index());
-                    if (future != null) {
-                        future.complete(ClientResponse.failure(leaderId));
+                    final Proposal proposal = clientResponses.remove(entry.index());
+                    if (proposal != null) {
+                        proposal.future().complete(ClientResponse.failure(leaderId));
                     }
                     continue;
                 }
             }
-            final CompletableFuture<ClientResponse> future = clientResponses.remove(entry.index());
-            if (future != null) {
-                future.complete(ClientResponse.success(output));
+            // The slot may now hold another leader's entry; only the term this node proposed in identifies its own.
+            final Proposal proposal = clientResponses.remove(entry.index());
+            if (proposal != null) {
+                proposal.future().complete(proposal.term() == entry.term()
+                        ? ClientResponse.success(output)
+                        : ClientResponse.failure(leaderId));
             }
         }
     }
@@ -567,5 +570,8 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         } catch (final Exception ex) {
             LOGGER.error("Failed to schedule action for node {}", config.localNodeId(), ex);
         }
+    }
+
+    private record Proposal(long term, CompletableFuture<ClientResponse> future) {
     }
 }

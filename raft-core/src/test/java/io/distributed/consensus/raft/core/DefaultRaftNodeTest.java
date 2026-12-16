@@ -37,4 +37,22 @@ final class DefaultRaftNodeTest {
         after.receive(new RequestVoteRequest(id(2), id(0), 1, 1, 1));
         assertThat(after.last(RequestVoteResponse.class).voteGranted()).isFalse();
     }
+
+    /** Seed 5, 3 nodes: a deposed leader told the client its command committed when another entry took its slot. */
+    @Test
+    void overwrittenProposalIsNotAcknowledged() {
+        final NodeHarness h = new NodeHarness(0, 3);
+        final long term = h.campaign();
+        h.receive(new RequestVoteResponse(id(1), id(0), term, true));
+        assertThat(h.node.role()).isEqualTo(DefaultRaftNode.Role.LEADER);
+        final var response = h.propose("x");
+
+        final long next = term + 1;
+        h.receive(new AppendEntriesRequest(id(2), id(0), next, 1, term,
+                java.util.List.of(NodeHarness.entry(2, next, "y")), 2));
+
+        assertThat(h.applied).containsExactly("y");
+        assertThat(response).isCompleted();
+        assertThat(response.join().status()).isNotEqualTo(ClientResponse.Status.SUCCESS);
+    }
 }
