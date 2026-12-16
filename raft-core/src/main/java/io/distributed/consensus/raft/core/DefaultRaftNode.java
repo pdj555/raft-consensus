@@ -330,9 +330,10 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             if (changed > 0) {
                 storage.saveLog(changed, log.entriesFrom(changed));
             }
-            matchIdx = log.lastIndex();
+            // The request vouches for the log only through its last entry; anything after may be stale.
+            matchIdx = request.prevLogIndex() + request.entries().size();
             if (request.leaderCommit() > commitIndex) {
-                commitIndex = Math.min(request.leaderCommit(), log.lastIndex());
+                commitIndex = Math.max(commitIndex, Math.min(request.leaderCommit(), matchIdx));
                 updateCommitGauge();
                 applyCommittedEntries();
             }

@@ -106,4 +106,26 @@ final class DefaultRaftNodeTest {
         assertThat(heartbeat.prevLogIndex()).isEqualTo(3);
         assertThat(h.node.commitIndex()).isEqualTo(3);
     }
+
+    /**
+     * Suspected from code review. On success a follower reported its whole log as matching and committed up to its
+     * own last index, though the request verified only through {@code prevLogIndex + entries}. This leader always
+     * sends its entire suffix, so the extra entries were always its own and no simulation seed can reach the bug;
+     * a leader that batched entries would. Here a hand-built request leaves a stale entry unverified.
+     */
+    @Test
+    void followerVouchesOnlyForEntriesTheRequestChecked() {
+        final NodeHarness h = new NodeHarness(0, 3);
+        h.receive(new AppendEntriesRequest(id(1), id(0), 1, 0, 0, java.util.List.of(
+                NodeHarness.entry(1, 1, "a"), NodeHarness.entry(2, 1, "stale"), NodeHarness.entry(3, 1, "stale2")),
+                0));
+
+        h.receive(new AppendEntriesRequest(id(2), id(0), 2, 1, 1, java.util.List.of(), 2));
+
+        final AppendEntriesResponse reply = h.last(AppendEntriesResponse.class);
+        assertThat(reply.success()).isTrue();
+        assertThat(reply.matchIndex()).isEqualTo(1);
+        assertThat(h.node.commitIndex()).isEqualTo(1);
+        assertThat(h.applied).containsExactly("a");
+    }
 }
