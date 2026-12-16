@@ -60,6 +60,7 @@ final class Simulation {
     private final int[] side;
     private final Invariants invariants;
     private final Consumer<String> trace;
+    private final Recording recording;
 
     private final double drop;
     private final double duplicate;
@@ -74,7 +75,12 @@ final class Simulation {
     private String probeAcked;
 
     Simulation(final long seed, final int size, final Consumer<String> trace) {
+        this(seed, size, trace, null);
+    }
+
+    Simulation(final long seed, final int size, final Consumer<String> trace, final Recording recording) {
         this.seed = seed;
+        this.recording = recording;
         this.size = size;
         this.random = new SplittableRandom(seed);
         this.trace = trace;
@@ -140,6 +146,33 @@ final class Simulation {
         invariants.fail("node threw: " + message);
     }
 
+    /** A fault, election or milestone: goes to the trace and to the recording. */
+    void note(final String text) {
+        log("%s", text);
+        if (recording != null) {
+            recording.event(now, text);
+        }
+    }
+
+    /** Cluster state for one recording frame; see {@link Recording}. */
+    long[] frame(final long time) {
+        final long[] frame = new long[4 + 4 * size];
+        frame[0] = time;
+        frame[1] = invariants.checks();
+        frame[2] = invariants.committed();
+        for (int i = 0; i < size; i++) {
+            frame[3] |= (long) side[i] << i;
+            final DefaultRaftNode node = nodes[i];
+            if (node != null) {
+                frame[4 + 4 * i] = node.role().ordinal() + 1;
+                frame[5 + 4 * i] = node.currentTerm();
+                frame[6 + 4 * i] = node.log().lastIndex();
+                frame[7 + 4 * i] = node.commitIndex();
+            }
+        }
+        return frame;
+    }
+
     void log(final String format, final Object... args) {
         if (trace != null) {
             trace.accept(String.format("%6d  ", now) + String.format(format, args));
@@ -149,6 +182,9 @@ final class Simulation {
     private void runUntil(final long time) {
         while (!invariants.failed() && !queue.isEmpty() && queue.peek().time() <= time) {
             final Event event = queue.poll();
+            if (recording != null) {
+                recording.sampleBefore(event.time(), this);
+            }
             now = event.time();
             if (event.owner() != null && event.owner().dead()) {
                 continue;
@@ -158,6 +194,9 @@ final class Simulation {
             invariants.afterEvent();
         }
         now = Math.max(now, time);
+        if (recording != null) {
+            recording.sampleBefore(now + 1, this);
+        }
     }
 
     /**
@@ -172,12 +211,12 @@ final class Simulation {
                 restart(i);
             }
         }
-        log("faults stop");
+        note("faults stop, every node back, network healed");
         final long deadline = now + LIVENESS_MILLIS;
         while (now < deadline && !invariants.failed()) {
             runUntil(now + 50);
             if (probeAcked != null && invariants.acknowledgedEverywhere()) {
-                log("every acknowledged command applied on every node");
+                note("every acknowledged command applied on every node");
                 return;
             }
             if (probeAcked == null) {
@@ -274,28 +313,36 @@ final class Simulation {
     }
 
     private void crash(final int i) {
-        log("crash n%d", i);
+        note("n" + i + " crashed");
         schedulers[i].kill();
         nodes[i] = null;
     }
 
     private void restart(final int i) {
-        log("restart n%d", i);
+        note("n" + i + " restarted from storage");
         start(i);
     }
 
     private void partition() {
-        final StringBuilder groups = new StringBuilder();
+        final List<String> a = new ArrayList<>();
+        final List<String> b = new ArrayList<>();
         for (int i = 0; i < size; i++) {
             side[i] = random.nextInt(2);
-            groups.append(side[i]);
+            (side[i] == 0 ? a : b).add("n" + i);
         }
-        log("partition %s", groups);
+        note(a.isEmpty() || b.isEmpty() ? "partition healed"
+                : "partition " + String.join(" ", a) + " | " + String.join(" ", b));
     }
 
     private void heal() {
+        boolean split = false;
+        for (final int s : side) {
+            split |= s != side[0];
+        }
         java.util.Arrays.fill(side, 0);
-        log("heal");
+        if (split) {
+            note("partition healed");
+        }
     }
 
     private boolean connected(final int a, final int b) {
@@ -315,10 +362,14 @@ final class Simulation {
     }
 
     private void deliver(final RaftMessage message, final int from, final int to) {
+        final long sentAt = now;
         schedule(random.nextLong(minDelay, maxDelay + 1), null, () -> {
             if (nodes[to] != null && connected(from, to)) {
                 if (trace != null) {
                     log("n%d -> n%d %s", from, to, describe(message));
+                }
+                if (recording != null) {
+                    recording.message(sentAt, now, from, to, message);
                 }
                 nodes[to].handleMessage(message);
             }

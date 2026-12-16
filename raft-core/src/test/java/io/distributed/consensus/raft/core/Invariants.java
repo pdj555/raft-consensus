@@ -166,7 +166,7 @@ final class Invariants {
         }
         if (leaderTermChecked[i] != term) {
             leaderTermChecked[i] = term;
-            sim.log("n%d is leader of term %d", i, term);
+            sim.note("n" + i + " elected leader of term " + term);
             checkLeaderCompleteness(i, node.log());
         }
     }
