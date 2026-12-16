@@ -31,7 +31,8 @@ final class Simulation {
     private static final ThreadLocal<Simulation> CURRENT = new ThreadLocal<>();
 
     /** Outcome of one seed. {@code violation} is {@code null} when every check held. */
-    record Result(long seed, int size, String violation, long atMillis, long events, long checks) {
+    record Result(long seed, int size, String violation, long atMillis, long events, long checks, int committed,
+                  int leaders) {
 
         boolean failed() {
             return violation != null;
@@ -116,7 +117,8 @@ final class Simulation {
             if (!invariants.failed()) {
                 settle();
             }
-            return new Result(seed, size, invariants.violation(), invariants.failedAt(), events, invariants.checks());
+            return new Result(seed, size, invariants.violation(), invariants.failedAt(), events, invariants.checks(),
+                    invariants.committed(), invariants.leaders());
         } finally {
             CURRENT.remove();
         }

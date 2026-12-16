@@ -62,6 +62,14 @@ final class Invariants {
         return checks;
     }
 
+    int committed() {
+        return committed.size();
+    }
+
+    int leaders() {
+        return leaders.size();
+    }
+
     void fail(final String message) {
         if (violation == null) {
             violation = message;

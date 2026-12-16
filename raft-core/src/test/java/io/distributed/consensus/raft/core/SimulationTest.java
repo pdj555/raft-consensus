@@ -14,12 +14,12 @@ import org.junit.jupiter.api.Test;
  * Seed sweep over three- and five-node clusters. Each seed is a full run of {@link Simulation}: ten seconds of
  * faults, then five seconds to recover. A failure prints the seed and the command that replays it with a trace.
  *
- * <p>{@code -Dsim.seeds=N} sets seeds per cluster size (default 1000). {@code -Dsim.seed=S -Dsim.size=N} with
+ * <p>{@code -Dsim.seeds=N} sets seeds per cluster size (default 5000). {@code -Dsim.seed=S -Dsim.size=N} with
  * {@code -Dtest=SimulationTest#replay} replays one run and prints every event.
  */
 final class SimulationTest {
 
-    private static final long SEEDS = Long.getLong("sim.seeds", 1000);
+    private static final long SEEDS = Long.getLong("sim.seeds", 5000);
 
     @Test
     void sweep() {
@@ -31,8 +31,11 @@ final class SimulationTest {
         final List<Simulation.Result> failures = results.stream().filter(Simulation.Result::failed).toList();
         final long events = results.stream().mapToLong(Simulation.Result::events).sum();
         final long checks = results.stream().mapToLong(Simulation.Result::checks).sum();
-        System.out.printf("simulation: %d runs, %d failed, %d events, %d invariant checks, %d ms%n",
-                results.size(), failures.size(), events, checks, millis);
+        final long committed = results.stream().mapToLong(Simulation.Result::committed).sum();
+        final long leaders = results.stream().mapToLong(Simulation.Result::leaders).sum();
+        System.out.printf("simulation: %d runs, %d failed, %d events, %d invariant checks, %d commands committed,"
+                + " %d terms with a leader, %d ms%n", results.size(), failures.size(), events, checks, committed,
+                leaders, millis);
         assertTrue(failures.isEmpty(), () -> failures.size() + " of " + results.size() + " runs failed:\n"
                 + failures.stream().limit(20)
                         .map(r -> "  seed " + r.seed() + ", " + r.size() + " nodes, at " + r.atMillis() + " ms: "
