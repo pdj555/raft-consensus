@@ -128,4 +128,61 @@ final class DefaultRaftNodeTest {
         assertThat(h.node.commitIndex()).isEqualTo(1);
         assertThat(h.applied).containsExactly("a");
     }
+
+    /**
+     * Code review: a failed log write left memory ahead of storage. The leader's retry then found nothing to append,
+     * skipped the write, and got a success for an entry that was never saved. The node now stops instead.
+     */
+    @Test
+    void failedLogWriteStopsTheNode() {
+        final FailFirstLogWrite disk = new FailFirstLogWrite();
+        final NodeHarness h = new NodeHarness(0, 3, disk);
+        final AppendEntriesRequest request = new AppendEntriesRequest(id(1), id(0), 1, 0, 0,
+                java.util.List.of(NodeHarness.entry(1, 1, "x")), 0);
+
+        h.receive(request);
+        h.receive(request);
+
+        assertThat(h.sent(AppendEntriesResponse.class)).noneMatch(AppendEntriesResponse::success);
+        assertThat(disk.load().log()).isEmpty();
+    }
+
+    /** Code review: a leader whose log write failed never answered the client. */
+    @Test
+    void failedLogWriteFailsTheProposal() {
+        final NodeHarness h = new NodeHarness(0, 3, new FailFirstLogWrite());
+        final long term = h.campaign();
+        h.receive(new RequestVoteResponse(id(1), id(0), term, true));
+        assertThat(h.node.role()).isEqualTo(DefaultRaftNode.Role.LEADER);
+
+        final var response = h.propose("x");
+
+        assertThat(response).isCompleted();
+        assertThat(response.join().status()).isNotEqualTo(ClientResponse.Status.SUCCESS);
+    }
+
+    /** Storage whose first log write fails, as a full disk would. */
+    private static final class FailFirstLogWrite implements RaftStorage {
+        private final MemoryStorage disk = new MemoryStorage();
+        private boolean failed;
+
+        @Override
+        public void saveTermAndVote(final long term, final NodeId votedFor) {
+            disk.saveTermAndVote(term, votedFor);
+        }
+
+        @Override
+        public void saveLog(final long fromIndex, final java.util.List<LogEntry> entries) {
+            if (!failed) {
+                failed = true;
+                throw new java.io.UncheckedIOException(new java.io.IOException("disk full"));
+            }
+            disk.saveLog(fromIndex, entries);
+        }
+
+        @Override
+        public State load() {
+            return disk.load();
+        }
+    }
 }

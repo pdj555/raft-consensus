@@ -241,7 +241,13 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             future.complete(ClientResponse.notLeader(leaderId));
             return;
         }
-        final LogEntry entry = appendEntry(command);
+        final LogEntry entry;
+        try {
+            entry = appendEntry(command);
+        } catch (final RuntimeException ex) {
+            future.complete(ClientResponse.failure(leaderId));
+            throw ex;
+        }
         clientResponses.put(entry.index(), new Proposal(entry.term(), future));
         matchIndex.put(config.localNodeId(), log.lastIndex());
         nextIndex.put(config.localNodeId(), log.lastIndex() + 1);
@@ -290,7 +296,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         boolean voteGranted = false;
         if (termValid && upToDate && (votedFor == null || votedFor.equals(request.source()))) {
             votedFor = request.source();
-            storage.saveTermAndVote(currentTerm, votedFor);
+            persist(() -> storage.saveTermAndVote(currentTerm, votedFor));
             resetElectionTimer();
             voteGranted = true;
             LOGGER.debug("Node {} granted vote to {} for term {}", config.localNodeId(), request.source(),
@@ -328,7 +334,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         if (success) {
             final long changed = log.appendFrom(request.entries());
             if (changed > 0) {
-                storage.saveLog(changed, log.entriesFrom(changed));
+                persist(() -> storage.saveLog(changed, log.entriesFrom(changed)));
             }
             // The request vouches for the log only through its last entry; anything after may be stale.
             matchIdx = request.prevLogIndex() + request.entries().size();
@@ -431,7 +437,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         currentTerm++;
         updateTermGauge();
         votedFor = config.localNodeId();
-        storage.saveTermAndVote(currentTerm, votedFor);
+        persist(() -> storage.saveTermAndVote(currentTerm, votedFor));
         leaderId = null;
         votes.clear();
         votes.add(config.localNodeId());
@@ -492,7 +498,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         final long index = log.lastIndex() + 1;
         final LogEntry entry = new LogEntry(index, currentTerm, command);
         log.appendFrom(List.of(entry));
-        storage.saveLog(index, List.of(entry));
+        persist(() -> storage.saveLog(index, List.of(entry)));
         return entry;
     }
 
@@ -526,7 +532,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             currentTerm = term;
             updateTermGauge();
             votedFor = null;
-            storage.saveTermAndVote(currentTerm, votedFor);
+            persist(() -> storage.saveTermAndVote(currentTerm, votedFor));
             becomeFollower(newLeader);
         } else if (role == Role.CANDIDATE && term == currentTerm && newLeader != null) {
             becomeFollower(newLeader);
@@ -560,6 +566,20 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
     private void updateCommitGauge() {
         if (commitGauge != null) {
             commitGauge.set(commitIndex);
+        }
+    }
+
+    /**
+     * Runs a storage write. A failed write leaves memory ahead of storage, and a retried request would then find
+     * nothing to append and acknowledge entries that were never saved, so the node stops instead.
+     */
+    private void persist(final Runnable write) {
+        try {
+            write.run();
+        } catch (final RuntimeException ex) {
+            LOGGER.error("Storage write failed on node {}; stopping it", config.localNodeId(), ex);
+            shutdownInternal();
+            throw ex;
         }
     }
 
