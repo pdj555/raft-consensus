@@ -55,4 +55,34 @@ final class DefaultRaftNodeTest {
         assertThat(response).isCompleted();
         assertThat(response.join().status()).isNotEqualTo(ClientResponse.Status.SUCCESS);
     }
+
+    /**
+     * Seed 477, 5 nodes: a node elected leader again reused nextIndex and matchIndex from its earlier term. Stale
+     * nextIndex pointed past its log and threw; stale matchIndex counts a follower toward a majority it is not in.
+     */
+    @Test
+    void newLeaderStartsReplicationStateFresh() {
+        final NodeHarness h = new NodeHarness(0, 5);
+        final long first = h.campaign();
+        h.receive(new RequestVoteResponse(id(1), id(0), first, true));
+        h.receive(new RequestVoteResponse(id(2), id(0), first, true));
+        for (final String command : java.util.List.of("a", "b", "c", "d")) {
+            h.propose(command);
+        }
+        h.receive(new AppendEntriesResponse(id(1), id(0), first, true, 5));
+        assertThat(h.node.commitIndex()).isZero();
+
+        final long second = first + 1;
+        h.receive(new AppendEntriesRequest(id(2), id(0), second, 1, first,
+                java.util.List.of(NodeHarness.entry(2, second, null)), 0));
+        assertThat(h.node.log().lastIndex()).isEqualTo(2);
+
+        final long third = h.campaign();
+        h.receive(new RequestVoteResponse(id(3), id(0), third, true));
+        h.receive(new RequestVoteResponse(id(4), id(0), third, true));
+        assertThat(h.node.role()).isEqualTo(DefaultRaftNode.Role.LEADER);
+        h.receive(new AppendEntriesResponse(id(3), id(0), third, true, 3));
+
+        assertThat(h.node.commitIndex()).as("only n0 and n3 hold index 3").isZero();
+    }
 }

@@ -453,7 +453,13 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         leaderId = config.localNodeId();
         votes.clear();
         LOGGER.info("Node {} became leader for term {}", config.localNodeId(), currentTerm);
+        // Replication progress from an earlier term says nothing about follower logs now.
+        nextIndex.clear();
+        matchIndex.clear();
         final LogEntry noop = appendEntry(null);
+        for (final NodeId member : config.cluster()) {
+            nextIndex.put(member, noop.index());
+        }
         matchIndex.put(config.localNodeId(), noop.index());
         nextIndex.put(config.localNodeId(), noop.index() + 1);
         broadcastAppendEntries();
