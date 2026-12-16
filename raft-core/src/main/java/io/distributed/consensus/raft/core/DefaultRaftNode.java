@@ -4,9 +4,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -54,12 +56,12 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
     private final Map<Long, CompletableFuture<ClientResponse>> clientResponses = new HashMap<>();
     private final Map<NodeId, Long> nextIndex = new HashMap<>();
     private final Map<NodeId, Long> matchIndex = new HashMap<>();
+    private final Set<NodeId> votes = new HashSet<>();
 
     private volatile Role role = Role.FOLLOWER;
     private volatile NodeId leaderId;
     private volatile long currentTerm;
     private volatile NodeId votedFor;
-    private volatile int votesGranted;
     private volatile long commitIndex;
     private volatile long lastApplied;
 
@@ -293,10 +295,10 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
             return;
         }
         if (response.voteGranted()) {
-            votesGranted++;
+            votes.add(response.source());
             LOGGER.debug("Candidate {} received vote from {} ({} votes)", config.localNodeId(), response.source(),
-                    votesGranted);
-            if (config.hasMajority(votesGranted)) {
+                    votes.size());
+            if (config.hasMajority(votes.size())) {
                 becomeLeader();
             }
         }
@@ -411,7 +413,8 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         updateTermGauge();
         votedFor = config.localNodeId();
         leaderId = null;
-        votesGranted = 1;
+        votes.clear();
+        votes.add(config.localNodeId());
         resetElectionTimer();
         LOGGER.info("Node {} starting election for term {}", config.localNodeId(), currentTerm);
         for (final NodeId member : config.cluster()) {
@@ -422,7 +425,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
                     log.lastIndex(), log.lastTerm());
             transport.send(request);
         }
-        if (config.hasMajority(votesGranted)) {
+        if (config.hasMajority(votes.size())) {
             becomeLeader();
         }
     }
@@ -431,7 +434,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         role = Role.LEADER;
         updateRoleGauge();
         leaderId = config.localNodeId();
-        votesGranted = 0;
+        votes.clear();
         LOGGER.info("Node {} became leader for term {}", config.localNodeId(), currentTerm);
         final LogEntry noop = appendEntry(null);
         matchIndex.put(config.localNodeId(), noop.index());
@@ -506,7 +509,7 @@ public final class DefaultRaftNode implements RaftNode, RaftEndpoint {
         role = Role.FOLLOWER;
         updateRoleGauge();
         leaderId = newLeader;
-        votesGranted = 0;
+        votes.clear();
         resetElectionTimer();
     }
 
