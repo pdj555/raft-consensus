@@ -16,7 +16,7 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: `${brand.project.name} — ${brand.person.name}`,
+  title: `${brand.project.name} · ${brand.person.name}`,
   description: brand.project.tagline,
   authors: [{ name: brand.person.name, url: brand.links.portfolio }],
   creator: brand.person.name,

@@ -1,9 +1,3 @@
-# EditorConfig configuration for Distributed Consensus System
-# 
-# Ensures consistent coding standards across all development environments
-# as mandated by the constitution for excellence and organization.
-#
-# Top-most EditorConfig file
 root = true
 
 # All files
@@ -22,7 +16,6 @@ trim_trailing_whitespace = true
 # Indentation
 indent_style = space
 indent_size = 4
-# Line length (matches Checkstyle configuration)
 max_line_length = 120
 
 # XML files (POM, configuration)
